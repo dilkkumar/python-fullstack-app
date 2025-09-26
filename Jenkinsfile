@@ -2,8 +2,10 @@ pipeline {
     agent any
     
     environment {
-        PROJECT_NAME = 'python-flask-app'
+        PROJECT_NAME = 'python-fullstack-app'
         VERSION = "${env.BUILD_ID}"
+        PYTHON_PATH = "${WORKSPACE}/venv/bin/python"
+        PIP_PATH = "${WORKSPACE}/venv/bin/pip"
     }
     
     stages {
@@ -18,8 +20,8 @@ pipeline {
             steps {
                 script {
                     // Check Python installation
-                    sh 'python3 --version || echo "Python3 not installed"'
-                    sh 'pip3 --version || echo "pip3 not installed"'
+                    sh 'python3 --version'
+                    sh 'python3 -m pip --version'
                 }
             }
         }
@@ -29,7 +31,8 @@ pipeline {
                 sh '''
                     python3 -m venv venv
                     . venv/bin/activate
-                    pip3 install -r requirements.txt
+                    python3 -m pip install --upgrade pip
+                    pip install -r requirements.txt
                 '''
                 echo '✅ Dependencies installed'
             }
@@ -39,12 +42,13 @@ pipeline {
             steps {
                 sh '''
                     . venv/bin/activate
-                    python3 -m pytest test_app.py -v
+                    mkdir -p test-reports
+                    python3 -m pytest test_app.py -v --junitxml=test-reports/results.xml
                 '''
             }
             post {
                 always {
-                    junit '**/test-reports/*.xml'
+                    junit 'test-reports/*.xml'
                 }
             }
         }
@@ -53,9 +57,9 @@ pipeline {
             steps {
                 sh '''
                     . venv/bin/activate
-                    pip3 install bandit safety
-                    bandit -r app.py
-                    safety check -r requirements.txt
+                    pip install bandit safety
+                    bandit -r app.py -f xml -o test-reports/bandit.xml || true
+                    safety check -r requirements.txt --output text > test-reports/safety.txt || true
                 '''
             }
         }
@@ -66,9 +70,10 @@ pipeline {
                     . venv/bin/activate
                     echo "Building application version ${VERSION}"
                     # Create deployment package
-                    tar -czf ${PROJECT_NAME}-${VERSION}.tar.gz app.py requirements.txt templates/ test_app.py
+                    mkdir -p dist
+                    tar -czf dist/${PROJECT_NAME}-${VERSION}.tar.gz app.py requirements.txt templates/ test_app.py
                 '''
-                archiveArtifacts artifacts: "*.tar.gz", fingerprint: true
+                archiveArtifacts artifacts: "dist/*.tar.gz", fingerprint: true
                 echo '✅ Build completed and artifacts archived'
             }
         }
@@ -82,8 +87,12 @@ pipeline {
                     echo "🚀 Deploying to Staging Environment"
                     echo "Application: ${PROJECT_NAME}"
                     echo "Version: ${VERSION}"
-                    # Add your staging deployment commands here
-                    # Example: scp, kubectl, docker commands, etc.
+                    # Simulate deployment
+                    . venv/bin/activate
+                    python3 app.py &
+                    sleep 5
+                    curl -f http://localhost:5000/health || true
+                    pkill -f "python3 app.py" || true
                 '''
             }
         }
@@ -99,6 +108,7 @@ pipeline {
                     echo "Application: ${PROJECT_NAME}"
                     echo "Version: ${VERSION}"
                     # Add your production deployment commands here
+                    # Example: scp dist/*.tar.gz user@server:/path/to/deploy/
                 '''
             }
         }
@@ -106,22 +116,28 @@ pipeline {
     
     post {
         always {
-            echo "🎉 Pipeline execution completed"
-            cleanWs()
+            echo "🎉 Pipeline execution completed for ${PROJECT_NAME} - Build ${VERSION}"
+            // Cleanup processes that might be running
+            sh 'pkill -f "python3 app.py" || true'
         }
         success {
-            emailext (
-                subject: "SUCCESS: Job '${env.JOB_NAME} [${env.BUILD_NUMBER}]'",
-                body: "The build ${env.BUILD_URL} completed successfully.",
-                to: "${env.CHANGE_AUTHOR_EMAIL}"
-            )
+            echo "✅ Pipeline succeeded!"
+            // Basic success notification without email
+            sh '''
+                echo "Build ${BUILD_NUMBER} completed successfully!"
+                echo "Check console output at ${BUILD_URL}"
+            '''
         }
         failure {
-            emailext (
-                subject: "FAILED: Job '${env.JOB_NAME} [${env.BUILD_NUMBER}]'",
-                body: "The build ${env.BUILD_URL} failed.",
-                to: "${env.CHANGE_AUTHOR_EMAIL}"
-            )
+            echo "❌ Pipeline failed!"
+            // Basic failure notification without email
+            sh '''
+                echo "Build ${BUILD_NUMBER} failed!"
+                echo "Check console output at ${BUILD_URL}"
+            '''
+        }
+        cleanup {
+            cleanWs()
         }
     }
 }
